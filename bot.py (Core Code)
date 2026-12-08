@@ -1,0 +1,90 @@
+import os
+import logging
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes
+from sofascore_api import SofaScoreClient
+
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO
+)
+logger = logging.getLogger(__name__)
+
+client = SofaScoreClient()
+
+
+def format_match(ev):
+    home = ev.get("homeTeam", {}).get("name", "Unknown")
+    away = ev.get("awayTeam", {}).get("name", "Unknown")
+    hs = ev.get("homeScore", {}).get("current", "-")
+    as_ = ev.get("awayScore", {}).get("current", "-")
+    status = ev.get("status", {}).get("description", "")
+    tournament = ev.get("tournament", {}).get("name", "")
+    return f"{tournament}\n{home} {hs} - {as_} {away}\n{status}"
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "⚽ Sports Bot\n\n"
+        "/live - Live scores\n"
+        "/fixtures - Today's fixtures"
+    )
+
+
+async def live(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        events = client.get_live_events("football")
+        if not events:
+            await update.message.reply_text("No live matches right now.")
+            return
+        text = "🔴 Live Matches\n\n"
+        for ev in events[:5]:
+            text += format_match(ev) + "\n\n"
+        await update.message.reply_text(text)
+    except Exception as e:
+        logger.error(f"Live error: {e}")
+        await update.message.reply_text("⚠️ Failed to fetch live scores.")
+
+
+async def fixtures(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        events = client.get_events_today("football")
+        if not events:
+            await update.message.reply_text("No fixtures today.")
+            return
+        text = "📅 Today's Fixtures\n\n"
+        for ev in events[:5]:
+            text += format_match(ev) + "\n\n"
+        await update.message.reply_text(text)
+    except Exception as e:
+        logger.error(f"Fixtures error: {e}")
+        await update.message.reply_text("⚠️ Failed to fetch fixtures.")
+
+
+def main():
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if not token:
+        logger.error("TELEGRAM_BOT_TOKEN not set!")
+        raise SystemExit(1)  # Force exit, avoid "fake online"
+
+    logger.info(f"Token loaded, length: {len(token)}")
+
+    app = (
+        Application.builder()
+        .token(token)
+        .read_timeout(10)
+        .get_updates_read_timeout(30)
+        .connect_timeout(10)
+        .build()
+    )
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("live", live))
+    app.add_handler(CommandHandler("fixtures", fixtures))
+
+    logger.info("Bot starting with long polling...")
+    app.run_polling()
+
+
+if __name__ == "__main__":
+    main()
